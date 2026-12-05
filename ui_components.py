@@ -108,6 +108,89 @@ def format_id_num(val: float, decimals: int = 2) -> str:
     return formatted.replace(',', '_').replace('.', ',').replace('_', '.')
 
 
+def build_prediction_interpretation(rec: dict, res: dict) -> list[str]:
+    """Build concise, scientifically accurate Indonesian interpretation paragraphs from submitted prediction data."""
+    desa = html.escape(str(rec['nama_desa']))
+    tahun = int(rec['tahun'])
+    musim_raw = str(rec['musim_tanam']).strip()
+    if musim_raw == 'MT1':
+        musim_label = 'Musim Tanam 1 (MT1)'
+    elif musim_raw == 'MT2':
+        musim_label = 'Musim Tanam 2 (MT2)'
+    else:
+        musim_label = html.escape(musim_raw)
+
+    prod_str = format_id_num(float(res['produktivitas_ku_ha']), 4)
+    total_str = format_id_num(float(res['produksi_ton']), 2)
+    luas_tanam_str = format_id_num(float(rec['luas_tanam_ha']), 2)
+
+    p1 = (
+        f'Berdasarkan kondisi pertanian yang dimasukkan, '
+        f'<strong style="color:#203D2D;">Desa {desa}</strong> pada '
+        f'<strong style="color:#203D2D;">{musim_label}</strong> tahun '
+        f'<strong style="color:#203D2D;">{tahun}</strong> diperkirakan memiliki '
+        f'produktivitas padi sebesar <strong style="color:#203D2D;">{prod_str}</strong> '
+        f'(skala asli data penelitian) dengan estimasi produksi sebesar '
+        f'<strong style="color:#203D2D;">{total_str}</strong> (skala asli Excel) '
+        f'khusus untuk tingkat desa tersebut.'
+    )
+    p2 = (
+        f'Estimasi produksi tersebut dihitung dari hasil prediksi produktivitas menggunakan '
+        f'<strong style="color:#203D2D;">Multiple Linear Regression</strong> '
+        f'(berdasarkan 10 fitur model: wilayah, musim tanam, varietas dominan, teknik tanam, '
+        f'luas tanam, tenaga kerja, luas serangan OPT, serta kondisi cuaca) yang dikombinasikan dengan '
+        f'<strong style="color:#203D2D;">luas tanam sebesar {luas_tanam_str} ha</strong> '
+        f'pada rumus perhitungan produksi (Luas Tanam × Estimasi Produktivitas ÷ 10). '
+        f'Sementara itu, variabel pemupukan, jenis pengairan, indeks pertanaman, luas panen, luas puso, '
+        f'jenis OPT dominan, dan keterangan dicatat sebagai informasi agronomi pelengkap serta pendukung '
+        f'pemeriksaan kesesuaian lahan, bukan fitur langsung model produktivitas.'
+    )
+    p3 = (
+        'Hasil prediksi ini dapat digunakan sebagai informasi awal dalam perencanaan produksi padi '
+        'di tingkat desa. Nilai yang ditampilkan merupakan estimasi pada skala data penelitian '
+        '(satuan produktivitas dan produksi belum dikonfirmasi secara resmi) sehingga hasil panen aktual '
+        'di lapangan dapat berbeda apabila kondisi pertanian atau cuaca mengalami perubahan.'
+    )
+    return [p1, p2, p3]
+
+
+def render_prediction_interpretation(rec: dict, res: dict, is_stale: bool = False) -> None:
+    """Render dynamic Interpretasi Hasil Prediksi glassmorphism card directly below main prediction cards."""
+    paragraphs = build_prediction_interpretation(rec, res)
+    stale_note_html = ''
+    if is_stale:
+        desa = html.escape(str(rec['nama_desa']))
+        musim_raw = html.escape(str(rec['musim_tanam']).strip())
+        tahun = int(rec['tahun'])
+        stale_note_html = (
+            '<div style="margin:0 0 14px 0;padding:10px 14px;border-radius:10px;'
+            'background:rgba(255,248,235,0.88);border:1px solid rgba(218,178,108,0.65);'
+            'font-size:0.84rem;color:#7A5314;line-height:1.55;">'
+            f'<strong>Catatan Pembaruan:</strong> Interpretasi di bawah ini masih merujuk pada hasil prediksi '
+            f'terakhir yang disubmit (<strong>Desa {desa}</strong>, {musim_raw} {tahun}), bukan perubahan input '
+            'formulir yang belum dihitung ulang.'
+            '</div>'
+        )
+
+    para_html = ''.join(
+        f'<p class="body-justify" style="margin:0 0 {"12px" if idx < len(paragraphs) - 1 else "0"} 0;'
+        f'font-size:0.91rem;color:#405548;line-height:1.72;">{text}</p>'
+        for idx, text in enumerate(paragraphs)
+    )
+    _render_html(
+        f"""
+        <div class="glass-card" id="interpretasi-hasil-prediksi" style="padding:24px 28px;margin:0 0 20px 0;">
+            <div class="sec-head" style="padding-bottom:10px;margin-bottom:14px;">
+                <span class="sec-icon">{svg_icon('note', 19, '#254D39')}</span>
+                <h3 class="sec-title" style="font-size:1.08rem;font-weight:700;color:#203D2D;">Interpretasi Hasil Prediksi</h3>
+            </div>
+            {stale_note_html}
+            {para_html}
+        </div>
+        """
+    )
+
+
 def scroll_to_anchor(anchor_id: str) -> None:
     """Smoothly scroll parent viewport to the requested element ID."""
     components.html(
@@ -865,22 +948,14 @@ def render_prediction_page(
                 help='Informasi pendukung yang tidak memengaruhi prediksi model secara langsung.',
             )
 
-    # Compact Submit Action + One Concise Methodological Note
-    act_l, act_r = st.columns([1.05, 2.35], vertical_alignment='center', gap='medium')
-    with act_l:
+    # Compact Submit Action
+    _, act_c, _ = st.columns([1.0, 1.35, 1.0])
+    with act_c:
         predict_clicked = st.button(
             'Hitung Prediksi Produksi',
             type='primary',
             use_container_width=True,
             key='btn_submit_predict',
-        )
-    with act_r:
-        _render_html(
-            '<div class="method-note" style="margin:0;">'
-            '<strong style="color:#203D2D;">Catatan:</strong> Prediksi produktivitas menggunakan 10 fitur model '
-            '(desa, musim, varietas, teknik tanam, luas tanam, tenaga kerja, luas serangan OPT, dan 3 variabel cuaca); '
-            'variabel pemupukan dan informasi tambahan dicatat sebagai pelengkap dan tidak memengaruhi prediksi model secara langsung.'
-            '</div>'
         )
 
     if predict_clicked:
@@ -967,49 +1042,44 @@ def render_prediction_page(
         _render_html(
             f"""
             <div class="res-grid-3">
-                <div class="res-card res-card-hero">
+                <div class="res-card res-card-hero" style="justify-content:center;">
                     <div class="res-icon-row">
                         <div class="res-icon-badge" style="background:rgba(230,217,185,0.22);border:1px solid rgba(230,217,185,0.45);">
                             {svg_icon('sprout', 19, '#F8F7F1')}
                         </div>
                     </div>
                     <div class="res-label" style="color:#E8F1E8;">Estimasi Produktivitas Padi</div>
-                    <div class="res-value" style="color:#FFFFFF;">{format_id_num(res['produktivitas_ku_ha'], 4)}</div>
-                    <div class="res-sub" style="color:#F0F6F1;">
-                        Skala asli data penelitian (satuan produktivitas belum dikonfirmasi secara resmi).
-                    </div>
+                    <div class="res-value" style="color:#FFFFFF;margin-bottom:0;">{format_id_num(res['produktivitas_ku_ha'], 4)}</div>
                 </div>
-                <div class="res-card res-card-cream">
+                <div class="res-card res-card-cream" style="justify-content:center;">
                     <div class="res-icon-row">
                         <div class="res-icon-badge" style="background:rgba(230,217,185,0.58);border:1px solid rgba(206,186,142,0.65);">
                             {svg_icon('rice', 19, '#234635')}
                         </div>
                     </div>
                     <div class="res-label" style="color:#234635;">Estimasi Produksi Padi</div>
-                    <div class="res-value" style="color:#203D2D;">{format_id_num(res['produksi_ton'], 2)}</div>
-                    <div class="res-sub" style="color:#405548;">
-                        Estimasi khusus <strong style="color:#203D2D;">Desa {html.escape(rec['nama_desa'])}</strong> pada skala asli Excel
-                        (Luas Tanam × Estimasi Produktivitas ÷ 10; belum dikonversi ke ton tervalidasi).
-                    </div>
+                    <div class="res-value" style="color:#203D2D;margin-bottom:0;">{format_id_num(res['produksi_ton'], 2)}</div>
                 </div>
-                <div class="res-card">
+                <div class="res-card" style="justify-content:center;">
                     <div class="res-icon-row">
                         <div class="res-icon-badge" style="background:rgba(200,221,195,0.62);border:1px solid rgba(134,169,138,0.48);">
                             {svg_icon('shield', 19, '#234635')}
                         </div>
                     </div>
                     <div class="res-label" style="color:#234635;">Status Kesesuaian Luas Lahan</div>
-                    <div style="text-align:center;margin-bottom:10px;">
+                    <div style="text-align:center;margin-bottom:8px;">
                         <span class="status-badge status-{land_status['tone']}">{land_status['label']}</span>
                     </div>
-                    <div style="text-align:center;font-size:0.86rem;color:#203D2D;font-weight:600;margin-bottom:8px;">
-                        Desa {html.escape(rec['nama_desa'])} · Kec. {html.escape(rec['kecamatan'])} · {rec['tahun']} ({rec['musim_tanam']})
+                    <div style="text-align:center;font-size:0.84rem;color:#203D2D;font-weight:600;">
+                        Desa {html.escape(rec['nama_desa'])} · {rec['tahun']} ({rec['musim_tanam']})
                     </div>
-                    <div class="res-sub" style="color:#405548;">{land_status['detail']}</div>
                 </div>
             </div>
             """
         )
+
+        # Dynamic Prediction Result Interpretation (directly below result cards, before charts)
+        render_prediction_interpretation(rec=rec, res=res, is_stale=is_stale)
 
         # Compact Supporting Agricultural Charts
         ch_left, ch_right = st.columns(2, gap='medium')
